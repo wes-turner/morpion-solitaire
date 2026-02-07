@@ -1,0 +1,32 @@
+[project]
+name = "morpion-solitaire"
+version = "0.1.0"
+description = "GPU-accelerated Morpion Solitaire environment"
+requires-python = ">=3.12"
+license = "MPL-2.0"
+readme = "README.md"
+
+dependencies = [
+    "jax",
+    "chex",
+    "matplotlib",
+    "screeninfo",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest",
+    "pytest-timeout",
+    "numpy",
+    "pylint-per-file-ignores",
+]
+
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+include = ["morpion*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests", "e2e_tests"]

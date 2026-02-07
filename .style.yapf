@@ -1,0 +1,5 @@
+[style]
+based_on_style = google
+indent_width = 4
+column_limit = 100
+split_all_top_level_comma_separated_values = True

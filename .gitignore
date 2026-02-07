@@ -1,0 +1,9 @@
+*.pyc
+*.sw?
+*.prof
+*.cprof
+*.lprof
+.mypy_cache
+.pytype
+.vscode
+e2e_tests/baselines
