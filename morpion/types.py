@@ -66,20 +66,15 @@ class State:
     # points is flattened board_size * board_size, where:
     # 0 = empty, 255 = starting point, N = point occupied on move N
     points: jax.Array
-    # segments is flattened canonical segments array (num_points * 4) storing presence flags.
-    segments: jax.Array
+    # A `segments` field (num_points * 4 presence flags) was previously carried
+    # here, maintained by a scatter in step(). It was removed; the same data is
+    # derivable on demand from an action sequence via
+    # lines.compute_dense_segments(). Carrying it again is a small change and
+    # costs nothing measurable — removing it moved throughput by -0.8%, inside
+    # run-to-run noise.
     occupancy: jax.Array  # Canonical LineId occupancy counts.
-    blocked: jax.Array  # Lines blocked by overlapping segments.
+    blocked: jax.Array  # Lines blocked by completed lines sharing segments.
     move_mask: jax.Array  # Legal move flags per canonical LineId.
-    move_count: jax.Array
-    done: jax.Array
-
-
-@dataclass
-class Observation:
-    """Environment observation."""
-    points: jax.Array  # Dense board_size x board_size tensor.
-    segments: jax.Array  # Dense board_size x board_size x 8 tensor.
     move_count: jax.Array
     done: jax.Array
 

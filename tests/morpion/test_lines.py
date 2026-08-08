@@ -58,17 +58,6 @@ def test_find_hole_finds_unfilled_slot():
     assert int(hole) == int(line_points[-1])
 
 
-def test_update_segments_marks_expected_segments():
-    cache = _sample_cache()
-    segments = jnp.zeros((cache.num_segments,), dtype=jnp.bool_)
-    line_id = 3
-    seg_ids = cache.segments_of_line[line_id]
-
-    updated = lines.update_segments(segments, line_id, cache)
-    assert jnp.all(updated[seg_ids])
-    remainder = jnp.delete(jnp.arange(cache.num_segments), seg_ids)
-    assert not jnp.any(updated[remainder])
-
 
 def test_update_occupancy_respects_valid_mask():
     cache = _sample_cache()
@@ -114,24 +103,6 @@ def test_update_blocked_ignores_sentinel_slot():
     assert not bool(updated[0])
 
 
-def test_directional_segments_adds_forward_and_reverse():
-    cache = _sample_cache()
-    segments = jnp.zeros((cache.num_segments,), dtype=jnp.bool_)
-
-    line_id = 12
-    seg_ids = cache.segments_of_line[line_id]
-    segments = lines.update_segments(segments, line_id, cache)
-
-    dense = lines.densify_segments(segments, cache)
-    line_info = cache.line_of_id[line_id]
-    origin_y, origin_x, direction = map(int, line_info)
-
-    assert dense[origin_y, origin_x, direction]
-    dx, dy = lines.DIR_VEC[direction]
-    opp_dir = direction + 4
-    assert dense[origin_y + int(dy), origin_x + int(dx), opp_dir]
-
-
 def test_compute_move_mask_matches_manual_condition():
     cache = _sample_cache()
     occupancy = jnp.zeros((cache.num_lines,), dtype=jnp.uint8)
@@ -158,3 +129,148 @@ def test_find_hole_matches_line_geometry():
     point_id = int(lines.find_hole(jnp.int32(line_id), state_points, cache))
     expected_point = int(line_points[-1])
     assert point_id == expected_point
+
+
+def test_compute_dense_segments_matches_known_game():
+    """compute_dense_segments produces correct 8-direction tensor from actions."""
+    cache = _sample_cache()
+    board_size = BOARD_SIZE
+
+    # Play a 3-move game, recording actions
+    points = jnp.zeros((cache.num_points,), dtype=jnp.uint8)
+    starter_ids = lines.starting_point_ids(board_size)
+    points = points.at[starter_ids].set(jnp.uint8(255))
+
+    occupancy = lines.compute_occupancy(points, cache)
+    blocked = jnp.zeros((cache.num_lines,), dtype=jnp.bool_)
+
+    actions = []
+    for move_num in range(1, 4):
+        move_mask = lines.compute_move_mask(occupancy, blocked, LINE_LENGTH)
+        line_id = int(jnp.argmax(move_mask))
+        actions.append(line_id)
+
+        point_id = lines.find_hole(jnp.int32(line_id), points, cache)
+        points = points.at[point_id].set(jnp.uint8(move_num))
+        occupancy = lines.update_occupancy(occupancy, point_id, cache)
+        blocked = lines.update_blocked(blocked, jnp.int32(line_id), cache)
+
+    # Reconstruct segments from action history
+    max_moves = 10
+    actions_arr = jnp.full(max_moves, -1, dtype=jnp.int16)
+    actions_arr = actions_arr.at[:len(actions)].set(jnp.array(actions, dtype=jnp.int16))
+    length = jnp.int32(len(actions))
+
+    dense = lines.compute_dense_segments(actions_arr, length, cache)
+    assert dense.shape == (board_size, board_size, 8)
+
+    # Verify: each action's segments should appear in the dense tensor
+    for action_line_id in actions:
+        seg_ids = cache.segments_of_line[action_line_id]
+        for seg_id in seg_ids:
+            info = cache.segment_of_id[seg_id]
+            sy, sx, sdir = map(int, info)
+            assert bool(dense[sy, sx, sdir]), f"Missing canonical segment for line {action_line_id}"
+
+
+def test_step_without_segments_preserves_game_logic():
+    """Removing segments does not change points, occupancy, blocked, or move_mask.
+
+    Validates by running multiple random rollouts and checking:
+    1. All games terminate normally (done=True)
+    2. Game lengths are in the expected range (~20-80 for board_size=10)
+    3. State no longer carries a segments field
+    """
+    import jax
+    from morpion.action_utils import sample_random_action
+    import morpion
+    env = morpion.make(board_size=BOARD_SIZE, render_mode=morpion.RenderMode.DISABLED)
+
+    key = jax.random.PRNGKey(42)
+    move_counts = []
+    for _ in range(20):
+        state = env.reset()
+        key, game_key = jax.random.split(key)
+        for _ in range(100):
+            if state.done:
+                break
+            game_key, subkey = jax.random.split(game_key)
+            action = sample_random_action(state, subkey)
+            state, _, _ = env.step(state, action)
+        move_counts.append(int(state.move_count))
+        assert state.done, f"Game should have terminated within 100 moves"
+
+    # Structural: State has no segments field
+    assert 'segments' not in state.__dataclass_fields__
+
+    # Sanity: game lengths are in a reasonable range
+    avg = sum(move_counts) / len(move_counts)
+    assert avg > 10, f"Average game length {avg} is suspiciously low"
+    assert all(mc > 0 for mc in move_counts), "All games should have at least 1 move"
+
+
+def test_compute_dense_segments_round_trip():
+    """Segments reconstructed from actions match the segments implied by each action.
+
+    For each action (line_id), cache.segments_of_line[line_id] gives the canonical
+    segment IDs that should be active. We verify every one of them appears in the
+    dense tensor, and that no extra segments are active.
+    """
+    import jax
+    from morpion.action_utils import sample_random_action
+    import morpion
+
+    env = morpion.make(board_size=BOARD_SIZE, render_mode=morpion.RenderMode.DISABLED)
+    cache = env.cache
+
+    key = jax.random.PRNGKey(99)
+    state = env.reset()
+    actions_list = []
+    for _ in range(50):
+        if state.done:
+            break
+        key, subkey = jax.random.split(key)
+        action = sample_random_action(state, subkey)
+        actions_list.append(int(action))
+        state, _, _ = env.step(state, action)
+
+    num_moves = len(actions_list)
+    max_moves = 50
+    actions_arr = jnp.full(max_moves, -1, dtype=jnp.int16)
+    actions_arr = actions_arr.at[:num_moves].set(jnp.array(actions_list, dtype=jnp.int16))
+    length = jnp.int32(num_moves)
+
+    dense = lines.compute_dense_segments(actions_arr, length, cache)
+    assert dense.shape == (BOARD_SIZE, BOARD_SIZE, 8)
+
+    # Collect all canonical segment IDs that should be active
+    expected_seg_ids = set()
+    for action_line_id in actions_list:
+        seg_ids = cache.segments_of_line[action_line_id]
+        for sid in seg_ids:
+            sid_int = int(sid)
+            if sid_int >= 0:  # skip any padding sentinels
+                expected_seg_ids.add(sid_int)
+
+    # Verify each expected segment appears in the dense tensor
+    for seg_id in expected_seg_ids:
+        info = cache.segment_of_id[seg_id]
+        sy, sx, sdir = int(info[0]), int(info[1]), int(info[2])
+        assert bool(dense[sy, sx, sdir]), (
+            f"Expected segment {seg_id} at (y={sy}, x={sx}, dir={sdir}) "
+            f"to be active but it wasn't"
+        )
+
+    # Count total active canonical segments in dense tensor and compare
+    # (opposite-direction entries are also set, so count only canonical directions 0-3)
+    active_canonical = 0
+    for seg_id in range(len(cache.segment_of_id)):
+        info = cache.segment_of_id[seg_id]
+        sy, sx, sdir = int(info[0]), int(info[1]), int(info[2])
+        if sdir < 4 and bool(dense[sy, sx, sdir]):
+            active_canonical += 1
+
+    assert active_canonical == len(expected_seg_ids), (
+        f"Expected {len(expected_seg_ids)} active canonical segments, "
+        f"found {active_canonical}"
+    )

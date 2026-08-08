@@ -3,6 +3,7 @@
 from typing import Any, List, Tuple
 
 import jax.numpy as jnp
+import numpy as np
 
 import morpion
 from morpion import lines
@@ -21,7 +22,11 @@ def test_render_handles_horizontal_segment(monkeypatch):
     env = morpion.make(board_size=10, render_mode=morpion.RenderMode.RGB)
     state = env.reset()
 
-    frame = env.render(state)
+    legal_idx = jnp.argmax(state.move_mask)
+    state, _, _ = env.step(state, legal_idx)
+    actions = jnp.array([legal_idx], dtype=jnp.int16)
+
+    frame = env.render(state, actions)
     assert frame is not None
 
 
@@ -33,7 +38,7 @@ class _RecordingViewer(rendering.MorpionViewer):
         self.recorded_points: List[Tuple[int, int]] = []
         self.recorded_segments: List[Tuple[int, int]] = []
 
-    def _paint_background_grid(self) -> None:  # pragma: no cover - test stub
+    def _paint_background_grid(self) -> None:
         return None
 
     def _paint_point(self, loc: Tuple[int, int], value: int) -> None:
@@ -51,15 +56,17 @@ def test_paint_state_points_use_xy_order():
     x, y, direction = 4, 8, 2
     line_id = env.cache.id_of_line[y, x, direction]
     hole_id = lines.find_hole(line_id, state0.points, env.cache)
-    y, x = jnp.divmod(hole_id, env.cache.board_size)
+    hy, hx = jnp.divmod(hole_id, env.cache.board_size)
     state, _, _ = env.step(state0, line_id)
 
     viewer = _RecordingViewer(grid_size=env.config.board_size)
-    observation = env.observe(state)
+    dense_points = state.points.reshape(env.cache.board_size, env.cache.board_size)
+    actions = jnp.array([line_id], dtype=jnp.int16)
+    dense_segments = lines.compute_dense_segments(actions, state.move_count, env.cache)
 
-    viewer._paint_state(observation)
+    viewer._paint_state(dense_points, dense_segments)
 
-    expected = jnp.stack([x, y])
+    expected = jnp.stack([hx, hy])
     recorded = jnp.asarray(viewer.recorded_points)
     matches = jnp.all(recorded == expected, axis=1)
     assert bool(jnp.any(matches))
@@ -72,15 +79,17 @@ def test_paint_state_segments_use_xy_order():
     x, y, direction = 4, 8, 2
     line_id = env.cache.id_of_line[y, x, direction]
     hole_id = lines.find_hole(line_id, state0.points, env.cache)
-    y, x = jnp.divmod(hole_id, env.cache.board_size)
+    hy, hx = jnp.divmod(hole_id, env.cache.board_size)
     state, _, _ = env.step(state0, line_id)
 
     viewer = _RecordingViewer(grid_size=env.config.board_size)
-    observation = env.observe(state)
+    dense_points = state.points.reshape(env.cache.board_size, env.cache.board_size)
+    actions = jnp.array([line_id], dtype=jnp.int16)
+    dense_segments = lines.compute_dense_segments(actions, state.move_count, env.cache)
 
-    viewer._paint_state(observation)
+    viewer._paint_state(dense_points, dense_segments)
 
-    expected = jnp.stack([x, y])
+    expected = jnp.stack([hx, hy])
     recorded = jnp.asarray(viewer.recorded_segments)
     matches = jnp.all(recorded == expected, axis=1)
     assert bool(jnp.any(matches))

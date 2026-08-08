@@ -33,9 +33,43 @@ def starting_point_ids(board_size: int) -> jax.Array:
     return jnp.asarray(ids, dtype=POINT_ID_DTYPE)
 
 
-def densify_segments(segments: jax.Array, cache: StructuredCache) -> jax.Array:
-    """Converts flattened canonical segments into an 8-direction tensor."""
+def compute_dense_segments(actions: jax.Array, length: jax.Array,
+                           cache: 'StructuredCache') -> jax.Array:
+    """Reconstruct the dense (board_size, board_size, 8) segment tensor from an action history.
+
+    Each action is a line_id. Each line activates 4 canonical segments (via
+    cache.segments_of_line). This function gathers those segment IDs, builds
+    a flat segment array, then scatters into the 8-direction dense tensor
+    (including opposite directions).
+
+    Pure JAX, JIT-compatible. Handles sentinel-padded action buffers.
+
+    Args:
+        actions: (max_moves,) int16 line_id sequence, padded with -1.
+        length: scalar int32 or uint8, number of actual moves.
+        cache: StructuredCache with segments_of_line, segment_of_id,
+            valid_segment_ids, board_size.
+
+    Returns:
+        (board_size, board_size, 8) bool tensor of active directed segments.
+    """
     board_size = cache.board_size
+    max_moves = actions.shape[0]
+
+    # Clamp sentinel actions to valid index range for gather
+    valid = jnp.arange(max_moves) < length
+    safe_actions = jnp.where(valid, actions, 0)
+
+    # Gather segment IDs for all actions: (max_moves, line_length-1)
+    seg_ids = cache.segments_of_line[safe_actions]
+
+    # Build flat segments array
+    flat_segments = jnp.zeros((cache.num_segments,), dtype=PRESENCE_DTYPE)
+    # Broadcast valid mask to match seg_ids shape
+    valid_broad = valid[:, None] & jnp.ones(seg_ids.shape[1:], dtype=jnp.bool_)
+    flat_segments = flat_segments.at[seg_ids].max(valid_broad)
+
+    # Densify: scatter into (board_size, board_size, 8) with canonical + opposite
     dense = jnp.zeros((board_size, board_size, DIR_VEC.shape[0]), dtype=PRESENCE_DTYPE)
 
     valid_ids = cache.valid_segment_ids
@@ -43,7 +77,7 @@ def densify_segments(segments: jax.Array, cache: StructuredCache) -> jax.Array:
     dirs = seg_info[:, 2]
     ys = seg_info[:, 0]
     xs = seg_info[:, 1]
-    active = segments[valid_ids]
+    active = flat_segments[valid_ids]
 
     dense = dense.at[(ys, xs, dirs)].set(active)
 
@@ -99,12 +133,3 @@ def update_blocked(blocked: jax.Array, line_id: jax.Array, cache: StructuredCach
     return blocked.at[blockers_safe].max(mask)
 
 
-def update_segments(segments: jax.Array, line_id: jax.Array, cache: StructuredCache) -> jax.Array:
-    """Marks the canonical segments belonging to the provided line as active.
-    
-    Unlike with update_blocked and update_occupancy, we don't need to check for invalid segments.
-    Every line has the same number of segments.
-    """
-    new_segments = cache.segments_of_line[line_id]
-    updates = jnp.ones(new_segments.shape, dtype=segments.dtype)
-    return segments.at[new_segments].set(updates)

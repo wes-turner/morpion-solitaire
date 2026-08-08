@@ -69,9 +69,14 @@ The environment supports several render modes, set at creation time:
 | `RenderMode.DISABLED` | No rendering (headless / training workloads) |
 
 ```python
-env = morpion.make(render_mode=morpion.RenderMode.INTERACTIVE)
+import jax.numpy as jnp
+
+env = morpion.make(board_size=23, render_mode=morpion.RenderMode.INTERACTIVE)
 state = env.reset()
-env.render(state)  # Opens interactive window
+
+# render() needs the LineIds played so far, in order -- empty at reset.
+actions = jnp.array([], dtype=jnp.int16)
+env.render(state, actions)  # Opens interactive window
 ```
 
 ## Running tests

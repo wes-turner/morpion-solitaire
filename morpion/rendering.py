@@ -14,7 +14,7 @@ from matplotlib.figure import Figure
 from numpy.typing import NDArray
 
 from morpion import lines
-from morpion.types import Direction, Observation
+from morpion.types import Direction
 
 
 class RenderMode(enum.Enum):
@@ -130,19 +130,19 @@ class MorpionViewer:
         x1, y1 = x0 + 0.5 * dx, y0 + 0.5 * dy
         self._ax.plot([x0, x1], [y0, y1], color="black", lw=2, zorder=1)
 
-    def _paint_state(self, observation: Observation) -> None:
+    def _paint_state(self, dense_points: 'NDArray', dense_segments: 'NDArray') -> None:
         self._paint_background_grid()
 
-        for (y, x, direction), value in np.ndenumerate(observation.segments):
+        for (y, x, direction), value in np.ndenumerate(dense_segments):
             if value:
                 self._paint_segment((x, y), Direction(direction))
 
-        for (y, x), value in np.ndenumerate(observation.points):
+        for (y, x), value in np.ndenumerate(dense_points):
             self._paint_point((x, y), int(value))
 
-    def render(self, observation: Observation) -> Optional[NDArray]:
+    def render(self, dense_points: 'NDArray', dense_segments: 'NDArray') -> Optional[NDArray]:
         self._prepare_canvas()
-        self._paint_state(observation)
+        self._paint_state(dense_points, dense_segments)
         assert self._fig is not None, "Figure must be initialized before anything can be drawn."
 
         if self.render_mode == RenderMode.INTERACTIVE:

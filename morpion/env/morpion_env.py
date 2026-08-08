@@ -10,22 +10,12 @@ from numpy.typing import NDArray
 from morpion import lines
 from morpion import rendering
 from morpion.lines_cache import StructuredCache
-from morpion.types import (MOVE_COUNTER_DTYPE, EnvConfig, Observation, State)
+from morpion.types import (MOVE_COUNTER_DTYPE, EnvConfig, State)
 
 
 def _compute_done(move_mask: jax.Array) -> jax.Array:
     return jnp.logical_not(jnp.any(move_mask))
 
-
-def _observation_from_state(state: State, cache: StructuredCache) -> Observation:
-    dense_points = state.points.reshape(cache.board_size, cache.board_size)
-    dense_segments = lines.densify_segments(state.segments, cache)
-    return Observation(
-        points=dense_points,
-        segments=dense_segments,
-        move_count=state.move_count,
-        done=state.done,
-    )
 
 
 class MorpionEnv:
@@ -51,16 +41,13 @@ class MorpionEnv:
         points = jnp.zeros((self.cache.num_points,), dtype=jnp.uint8)
         points = points.at[starter_ids].set(jnp.uint8(255))
 
-        segments = jnp.zeros((self.cache.num_segments,), dtype=jnp.bool_)
         occupancy = lines.compute_occupancy(points, self.cache)
-        segment_ids = self.cache.segments_of_line
-        blocked = jnp.any(segments[segment_ids], axis=1)
+        blocked = jnp.zeros((self.cache.num_lines,), dtype=jnp.bool_)
         move_mask = lines.compute_move_mask(occupancy, blocked, self.config.line_length)
         move_count = jnp.zeros((), dtype=MOVE_COUNTER_DTYPE)
         done = _compute_done(move_mask)
 
         state = State(points=points,
-                      segments=segments,
                       occupancy=occupancy,
                       blocked=blocked,
                       move_mask=move_mask,
@@ -81,7 +68,6 @@ class MorpionEnv:
 
         new_points = state.points.at[point_id].set(
             jnp.asarray(new_move_count, dtype=MOVE_COUNTER_DTYPE))
-        new_segments = lines.update_segments(state.segments, line_id, self.cache)
         new_occupancy = lines.update_occupancy(state.occupancy, point_id, self.cache)
         new_blocked = lines.update_blocked(state.blocked, line_id, self.cache)
         new_move_mask = lines.compute_move_mask(new_occupancy, new_blocked, self.config.line_length)
@@ -89,7 +75,6 @@ class MorpionEnv:
         done = _compute_done(new_move_mask)
 
         new_state = State(points=new_points,
-                          segments=new_segments,
                           occupancy=new_occupancy,
                           blocked=new_blocked,
                           move_mask=new_move_mask,
@@ -98,16 +83,13 @@ class MorpionEnv:
 
         return new_state, reward, done
 
-    def observe(self, state: State) -> Observation:
-        """Builds a dense observation for the provided state."""
-        return _observation_from_state(state, self.cache)
-
-    def render(self, state: State) -> Optional[NDArray]:
+    def render(self, state: State, actions: jax.Array) -> Optional[NDArray]:
         if self._render_mode == rendering.RenderMode.DISABLED:
             raise RuntimeError("Rendering is disabled for this environment instance.")
 
         self._viewer = rendering.MorpionViewer(grid_size=self.config.board_size,
                                                render_mode=self._render_mode)
 
-        observation = self.observe(state)
-        return self._viewer.render(observation)
+        dense_points = state.points.reshape(self.cache.board_size, self.cache.board_size)
+        dense_segments = lines.compute_dense_segments(actions, state.move_count, self.cache)
+        return self._viewer.render(dense_points, dense_segments)
