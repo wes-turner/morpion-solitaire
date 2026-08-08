@@ -25,6 +25,12 @@ class RenderMode(enum.Enum):
     DISABLED = "disabled"
 
 
+# Cell size in pixels for RGB rendering. Fixed rather than derived from the
+# display, so a frame has the same resolution on every host and headless
+# callers need no display at all.
+RGB_CELL_PIXELS = 32
+
+
 class MorpionViewer:
 
     def __init__(self,
@@ -45,16 +51,21 @@ class MorpionViewer:
         if self.render_mode == RenderMode.INTERACTIVE:
             plt.ion()
 
-        monitor = screeninfo.get_monitors()[0]
         dpi = plt.rcParams["figure.dpi"]
-        margin_px = 200  # margin to avoid overflowing screen
-        usable_w = monitor.width - margin_px
-        usable_h = monitor.height - margin_px
 
-        # Keep square aspect ratio while fitting grid into screen
-        max_cell_size_w = usable_w / (self.grid_size + 1)
-        max_cell_size_h = usable_h / (self.grid_size + 1)
-        cell_size = min(max_cell_size_w, max_cell_size_h)
+        if self.render_mode == RenderMode.RGB:
+            # No window to fit, so the display is not consulted.
+            cell_size = RGB_CELL_PIXELS
+        else:
+            monitor = screeninfo.get_monitors()[0]
+            margin_px = 200  # margin to avoid overflowing screen
+            usable_w = monitor.width - margin_px
+            usable_h = monitor.height - margin_px
+
+            # Keep square aspect ratio while fitting grid into screen
+            max_cell_size_w = usable_w / (self.grid_size + 1)
+            max_cell_size_h = usable_h / (self.grid_size + 1)
+            cell_size = min(max_cell_size_w, max_cell_size_h)
 
         fig_w_in = cell_size * (self.grid_size + 1) / dpi
         fig_h_in = cell_size * (self.grid_size + 1) / dpi
