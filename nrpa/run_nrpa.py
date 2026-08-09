@@ -7,7 +7,7 @@ import time
 
 from nrpa.orchestrator import run_levels
 from nrpa.search import LevelSpec
-from runner.tools.log_utils import levels_list_to_display
+from nrpa.display import levels_list_to_display
 
 VALID_ADAPT = ("best", "advantage", "softmax")
 

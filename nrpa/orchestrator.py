@@ -26,7 +26,7 @@ from nrpa.checkpoint import (
     LevelState,
 )
 from nrpa.search import LevelSpec, build_search, largest_divisor
-from runner.tools.log_utils import levels_list_to_display
+from nrpa.display import levels_list_to_display
 from nrpa.trajectory import Trajectory
 
 # Fraction of GPU memory to target when auto-chunking.

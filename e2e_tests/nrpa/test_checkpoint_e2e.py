@@ -32,7 +32,7 @@ class TestCheckpointV2WriteRead:
             iteration=7,
             sub_search=0,
             policy=policy,
-            best_score=152.0,
+            best_score=1.0,
             best_length=50,
             best_actions=actions,
             key=key,
@@ -47,7 +47,7 @@ class TestCheckpointV2WriteRead:
         assert len(loaded.stack) == 1
         assert loaded.stack[0].level == 1
         assert loaded.stack[0].iteration == 7
-        assert loaded.stack[0].best_score == 152.0
+        assert loaded.stack[0].best_score == 1.0
         assert loaded.stack[0].best_length == 50
         assert loaded.elapsed_s == 100.0
 
@@ -61,10 +61,10 @@ class TestCheckpointV2WriteRead:
 
         stack = [
             LevelState(level=4, iteration=3, sub_search=7,
-                       policy=policy4, best_score=165.0,
+                       policy=policy4, best_score=2.0,
                        best_length=50, best_actions=actions, key=key),
             LevelState(level=3, iteration=9, sub_search=0,
-                       policy=policy3, best_score=155.0,
+                       policy=policy3, best_score=3.0,
                        best_length=48, best_actions=actions, key=key),
         ]
         config = {"num_levels": 5, "fuse_depth": 2, "seed": 99, "max_moves": 180}
@@ -104,7 +104,7 @@ class TestCheckpointV1Compat:
             "checkpoint_version": 1,
             "outer_iter": 5,
             "policy": [0.1] * 100,
-            "best_score": 140.0,
+            "best_score": 4.0,
             "best_length": 45,
             "best_actions": list(range(45)),
             "key": [0, 42],
@@ -133,7 +133,7 @@ class TestCheckpointV1Compat:
         assert loaded.version == 1
         assert len(loaded.stack) == 1
         assert loaded.stack[0].iteration == 5
-        assert loaded.stack[0].best_score == 140.0
+        assert loaded.stack[0].best_score == 4.0
 
 
 class TestCheckpointConfigValidation:
@@ -147,7 +147,7 @@ class TestCheckpointConfigValidation:
 
         stack = [LevelState(
             level=1, iteration=3, sub_search=0,
-            policy=policy, best_score=100.0,
+            policy=policy, best_score=5.0,
             best_length=50, best_actions=actions, key=key,
         )]
         save_config = {"num_levels": 3, "fuse_depth": 2, "seed": 42, "max_moves": 180}
@@ -166,7 +166,7 @@ class TestCheckpointConfigValidation:
 
         stack = [LevelState(
             level=1, iteration=3, sub_search=0,
-            policy=policy, best_score=100.0,
+            policy=policy, best_score=5.0,
             best_length=50, best_actions=actions, key=key,
         )]
         config = {"num_levels": 2, "fuse_depth": 1, "seed": 42, "max_moves": 180}
