@@ -1,7 +1,6 @@
 """CLI entry point for running NRPA searches."""
 
 import argparse
-import json
 import math
 import time
 
@@ -179,14 +178,10 @@ def main():
                         help="Max trajectory length (default: 180)")
     parser.add_argument("--verbose", action="store_true",
                         help="Print progress")
-    parser.add_argument("--chunk-size", type=int, default=1,
+    parser.add_argument("--progress-every", type=int, default=1,
                         help="Outer iterations per progress report (default: 1)")
     parser.add_argument("--log-file", type=str, default=None,
                         help="Path to write JSONL log entries")
-    parser.add_argument("--experiment-name", type=str, default=None,
-                        help="Tag for log entries (e.g. 'alpha_sweep')")
-    parser.add_argument("--meta-json", type=str, default=None,
-                        help="Opaque JSON blob passed through to every JSONL log entry")
     parser.add_argument("--timeout", type=float, default=None,
                         help="Early-kill timeout in seconds. Terminates search when "
                              "extrapolated total time exceeds timeout * 1.1.")
@@ -242,11 +237,6 @@ def main():
     if args.checkpoint_every is not None:
         checkpoint_interval_s = _parse_duration(args.checkpoint_every)
 
-    # Parse meta JSON if provided
-    meta = None
-    if args.meta_json:
-        meta = json.loads(args.meta_json)
-
     start = time.time()
     traj = run_levels(
         level_specs=level_specs,
@@ -255,10 +245,8 @@ def main():
         board_size=args.board_size,
         max_moves=args.max_moves,
         verbose=args.verbose,
-        chunk_size=args.chunk_size,
+        progress_every=args.progress_every,
         log_file=args.log_file,
-        experiment_name=args.experiment_name,
-        meta=meta,
         timeout_s=args.timeout,
         checkpoint=not args.no_checkpoint,
         fuse_depth=fuse_depth,

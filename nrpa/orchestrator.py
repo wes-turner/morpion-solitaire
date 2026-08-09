@@ -262,10 +262,9 @@ def run_levels(
     board_size: int = 32,
     max_moves: int = 180,
     verbose: bool = False,
-    chunk_size: int = 1,
+    progress_every: int = 1,
     env=None,
     log_file: str | None = None,
-    experiment_name: str | None = None,
     meta: dict | None = None,
     timeout_s: float | None = None,
     checkpoint: bool = True,
@@ -288,11 +287,10 @@ def run_levels(
         board_size: Board size for environment creation.
         max_moves: Maximum trajectory length.
         verbose: Print progress to stdout.
-        chunk_size: Outer iterations per progress report.
+        progress_every: Outer iterations per progress report.
         env: Morpion environment (created if None).
         log_file: Path to write JSONL log entries. None to disable.
-        experiment_name: Tag for log entries.
-        meta: Opaque dict passed through to every JSONL log entry.
+        meta: Optional dict merged into every JSONL log entry's `meta` field.
         timeout_s: If set, early-kill the search when extrapolated total
             time exceeds timeout_s * 1.1. Iteration 0 is excluded from
             the steady-state time estimate (JIT warmup).
@@ -678,7 +676,7 @@ def run_levels(
         if i == 0:
             iter_0_elapsed = iter_elapsed
 
-        if verbose and (i + 1) % chunk_size == 0:
+        if verbose and (i + 1) % progress_every == 0:
             print(
                 f"[outer iter {i+1}/{outer_iters}] "
                 f"best={float(best_score):.0f}  "
