@@ -1,6 +1,6 @@
 # Morpion Solitaire
 
-A GPU-accelerated [Morpion Solitaire](https://en.wikipedia.org/wiki/Join_Five) environment built on [JAX](https://github.com/jax-ml/jax).
+A GPU-accelerated [Morpion Solitaire](https://en.wikipedia.org/wiki/Join_Five) environment built on [JAX](https://github.com/jax-ml/jax), with an NRPA solver.
 
 ## What is Morpion Solitaire?
 
@@ -79,21 +79,56 @@ actions = jnp.array([], dtype=jnp.int16)
 env.render(state, actions)  # Opens interactive window
 ```
 
+## NRPA solver
+
+`nrpa/` implements Nested Rollout Policy Adaptation ([Rosin 2011](http://www.chrisrosin.com/rosin-ijcai11.pdf)). A level-0 playout samples each move from a Gibbs distribution over per-line weights. A level-N search runs many level-(N-1) searches, keeps the best sequence it saw, and adapts the weights toward that sequence before its next iteration. The `advantage` and `softmax` adaptation modes are generalized variants in the spirit of [Generalized NRPA](https://arxiv.org/abs/2003.10024) (Cazenave 2020).
+
+### Running a search
+
+Levels are given leaf-to-root as `N[xP][:adapt][:gGAMMA][:bBETA][:aALPHA]`, comma-separated, where `N` is iterations and `P` is the number of sub-searches run in parallel at that level. Each comma adds a new root wrapping everything to its left.
+
+```bash
+PYTHONPATH=$PWD python -m nrpa.run_nrpa --levels '10x10,10x10' --seed 42
+```
+
+That is a two-level search — an inner level of 10 iterations × 10 vmapped rollouts, wrapped in a root of 10 iterations × 10 sub-searches, so 10,000 rollouts in a few seconds on one GPU. It prints:
+
+```
+=== NRPA Result ===
+Score: 94
+Moves: 94
+Levels: 10×10b 10×10b | [1.00,1.00] [1.00,1.00]
+Rollouts: 10,000
+Time: 7.3s (1,377 rollouts/s)
+```
+
+The search is deterministic given a seed, so that score is reproducible rather than typical.
+
+Other flags: `--fuse N` sets how many bottom levels are JIT-compiled into a single kernel, `--gpus` distributes that kernel with `pmap`, `--log-file` writes one JSONL record per root iteration, and `--checkpoint-every` sets a wall-clock checkpoint interval. `--help` lists them all.
+
+### Correctness reference
+
+`e2e_tests/nrpa/serial_oracle.py` is a direct Python implementation of Rosin's Algorithm 3, kept as an oracle against the JIT state machine. It imports only `adapt`/`adapt_replay`, so it covers `adapt="best"` at `gamma=1` and nothing else; the other adaptation modes are covered by unit tests rather than by the oracle.
+
+`e2e_tests/test_5t_validator.py` is a second independent check: it reimplements the 5T rules in plain Python, sharing no code with `morpion/`, and replays generated games through them to confirm each move was legal and each game ended genuinely stuck.
+
 ## Running tests
+
+Run from the repo root with the root on `sys.path` — `e2e_tests/nrpa/test_nrpa_e2e.py` imports `e2e_tests.nrpa.serial_oracle`, which resolves only that way unless the package is installed.
 
 Unit tests:
 
 ```bash
-pytest tests/ -v
+PYTHONPATH=$PWD pytest tests/ -v
 ```
 
 End-to-end tests:
 
 ```bash
-pytest e2e_tests/ -v
+PYTHONPATH=$PWD pytest e2e_tests/ -v
 ```
 
-**Note:** The e2e test (`test_rollout.py`) asserts hardcoded PRNG-derived move counts. These values are specific to the JAX sampling path and may break across JAX versions. If the e2e test fails after a JAX upgrade, verify the rollout logic is correct and update the expected values.
+**Note:** `e2e_tests/test_rollout.py` pins a sequence of PRNG-derived move counts. It is a change-detector for the sampling stream, not a check on rollout quality: any correct uniform sampler over legal moves is free to consume randomness differently, and doing so shifts every pinned value at once. If it fails, establish whether the sampler changed intentionally, then regenerate the values — do not assume the environment is broken.
 
 ## License
 

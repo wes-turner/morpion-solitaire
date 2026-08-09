@@ -1,7 +1,7 @@
 [project]
 name = "morpion-solitaire"
 version = "0.1.0"
-description = "GPU-accelerated Morpion Solitaire environment"
+description = "GPU-accelerated Morpion Solitaire environment and JAX NRPA solver"
 requires-python = ">=3.12"
 license = "MPL-2.0"
 readme = "README.md"
@@ -18,6 +18,7 @@ dev = [
     "pytest",
     "pytest-timeout",
     "numpy",
+    "scipy",
     "pylint-per-file-ignores",
 ]
 
@@ -26,7 +27,7 @@ requires = ["setuptools>=68.0"]
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools.packages.find]
-include = ["morpion*"]
+include = ["morpion*", "nrpa*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests", "e2e_tests"]
