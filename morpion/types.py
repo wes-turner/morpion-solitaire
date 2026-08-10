@@ -66,12 +66,9 @@ class State:
     # points is flattened board_size * board_size, where:
     # 0 = empty, 255 = starting point, N = point occupied on move N
     points: jax.Array
-    # A `segments` field (num_points * 4 presence flags) was previously carried
-    # here, maintained by a scatter in step(). It was removed; the same data is
-    # derivable on demand from an action sequence via
-    # lines.compute_dense_segments(). Carrying it again is a small change and
-    # costs nothing measurable — removing it moved throughput by -0.8%, inside
-    # run-to-run noise.
+    # `segments` (num_points * 4 presence flags) is not carried here. The same
+    # data is derivable on demand from an action sequence via
+    # lines.compute_dense_segments().
     occupancy: jax.Array  # Canonical LineId occupancy counts.
     blocked: jax.Array  # Lines blocked by completed lines sharing segments.
     move_mask: jax.Array  # Legal move flags per canonical LineId.
