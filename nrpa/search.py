@@ -18,7 +18,7 @@ from nrpa.adapt import (
     generalized_gradient_replay,
     softmax_policy_gradient,
 )
-from nrpa.trajectory import rollout_with_gradient, rollout_without_masks
+from nrpa.trajectory import rollout_scan_neutral, rollout_with_gradient
 
 
 @dataclasses.dataclass(frozen=True)
@@ -117,7 +117,7 @@ def build_search(env: MorpionEnv, level_specs: list[LevelSpec],
         # Base case: single rollout.
         def _rollout(policy, key):
             env_state = env.reset()
-            traj = rollout_without_masks(env, key, env_state, policy, max_moves)
+            traj = rollout_scan_neutral(env, key, env_state, policy, max_moves)
             return traj.actions, traj.length, traj.score, policy
 
         return _rollout
@@ -160,7 +160,7 @@ def _build_level(env, level_specs, alpha, max_moves):
     elif is_rollout_parent:
         def _rollout(policy, key):
             env_state = env.reset()
-            traj = rollout_without_masks(env, key, env_state, policy, max_moves)
+            traj = rollout_scan_neutral(env, key, env_state, policy, max_moves)
             return traj.actions, traj.length, traj.score, policy
 
         sub_search = _rollout

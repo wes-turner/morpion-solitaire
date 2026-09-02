@@ -10,7 +10,11 @@ import jax.numpy as jnp
 import pytest
 
 import morpion
-from nrpa.trajectory import rollout_with_trajectory, rollout_without_masks
+from nrpa.trajectory import (
+    rollout_scan_neutral,
+    rollout_with_trajectory,
+    rollout_without_masks,
+)
 
 
 MAX_MOVES = 180
@@ -68,3 +72,70 @@ class TestTrajectoryE2E:
         assert jnp.array_equal(
             traj_with.actions[:length], traj_without.actions[:length]
         )
+
+    @pytest.mark.parametrize("seed", [0, 1, 42, 1234])
+    def test_scan_rollout_is_bit_identical_to_while_loop(self, env, num_lines,
+                                                         seed):
+        """`rollout_scan_neutral` reproduces `rollout_without_masks` exactly.
+
+        Compares the whole action buffer, not just the played prefix: the
+        neutralised steps past termination must write back the padding they
+        found, so the two kernels agree on every slot.
+        """
+        state = env.reset()
+        key = jax.random.PRNGKey(seed)
+        weights = jnp.zeros(num_lines, dtype=jnp.float32)
+
+        expected = rollout_without_masks(env, key, state, weights, MAX_MOVES)
+        actual = rollout_scan_neutral(env, key, state, weights, MAX_MOVES)
+
+        assert int(actual.length) == int(expected.length)
+        assert float(actual.score) == float(expected.score)
+        assert jnp.array_equal(actual.actions, expected.actions)
+
+    def test_scan_rollout_is_bit_identical_under_vmap(self, env, num_lines):
+        """Identity survives batching, which is the case that motivates SCAN.
+
+        The scalar test above cannot fail for the reason SCAN exists: the
+        `while_loop` batching rule only inserts its per-lane selects under
+        `vmap`. A batch with staggered termination is what exercises the
+        neutralised gating on lanes that finish early while others continue.
+        """
+        state = env.reset()
+        keys = jax.random.split(jax.random.PRNGKey(7), 8)
+        weights = jnp.zeros(num_lines, dtype=jnp.float32)
+
+        def run(fn):
+            return jax.vmap(lambda k: fn(env, k, state, weights, MAX_MOVES))(keys)
+
+        expected = run(rollout_without_masks)
+        actual = run(rollout_scan_neutral)
+
+        # Staggered termination is what makes this test meaningful; a batch
+        # that finishes in lockstep would not exercise the gating.
+        assert len(set(expected.length.tolist())) > 1, "lengths did not vary"
+        assert jnp.array_equal(actual.length, expected.length)
+        assert jnp.array_equal(actual.score, expected.score)
+        assert jnp.array_equal(actual.actions, expected.actions)
+
+    def test_scan_rollout_matches_while_loop_at_the_buffer_cap(self, env,
+                                                               num_lines):
+        """Both kernels cap length at `max_moves` the same way.
+
+        This is the one place the two loop structures genuinely differ: the
+        while_loop stops on its `step < max_moves` guard, while the scan
+        simply runs out of iterations with the lane still active. Games at
+        the settings above never reach the cap, so nothing else here covers
+        it; a deliberately short buffer does.
+        """
+        short_buffer = 10
+        state = env.reset()
+        key = jax.random.PRNGKey(42)
+        weights = jnp.zeros(num_lines, dtype=jnp.float32)
+
+        expected = rollout_without_masks(env, key, state, weights, short_buffer)
+        actual = rollout_scan_neutral(env, key, state, weights, short_buffer)
+
+        assert int(expected.length) == short_buffer, "buffer was not reached"
+        assert int(actual.length) == int(expected.length)
+        assert jnp.array_equal(actual.actions, expected.actions)

@@ -1,5 +1,7 @@
 """Utilities for Morpion line geometry and state conversions."""
 
+from typing import Optional
+
 import jax
 import jax.numpy as jnp
 
@@ -115,20 +117,38 @@ def compute_move_mask(occupancy: jax.Array, blocked: jax.Array, line_length: int
 
 
 def update_occupancy(occupancy: jax.Array, point_id: jax.Array,
-                     cache: StructuredCache) -> jax.Array:
-    """Increments occupancy counts for every line containing the provided point."""
+                     cache: StructuredCache,
+                     active: Optional[jax.Array] = None) -> jax.Array:
+    """Increments occupancy counts for every line containing the provided point.
+
+    `active=False` neutralises the update: 0 is the identity of the scatter's
+    combining add, so the scatter still writes but the counts do not move. This
+    is the same idiom already used for padding slots below (`mask` is False
+    there), extended to whole lanes. It lets a caller drop the full-width
+    `select(done, old, new)` that would otherwise keep `occupancy` live across
+    the scatter and force XLA to copy the operand.
+    """
     lines = cache.lines_of_point[point_id]
     mask = lines >= 0
     lines_safe = jnp.where(mask, lines, 0)
+    if active is not None:
+        mask = jnp.logical_and(mask, active)
 
     return occupancy.at[lines_safe].add(mask)
 
 
-def update_blocked(blocked: jax.Array, line_id: jax.Array, cache: StructuredCache) -> jax.Array:
-    """Marks all blocker lines for the provided line as blocked."""
+def update_blocked(blocked: jax.Array, line_id: jax.Array, cache: StructuredCache,
+                   active: Optional[jax.Array] = None) -> jax.Array:
+    """Marks all blocker lines for the provided line as blocked.
+
+    `active=False` neutralises the update: False is the identity of the
+    scatter's combining max. See `update_occupancy`.
+    """
     blockers = cache.blockers_of_line[line_id]
     mask = blockers >= 0
     blockers_safe = jnp.where(mask, blockers, 0)
+    if active is not None:
+        mask = jnp.logical_and(mask, active)
 
     return blocked.at[blockers_safe].max(mask)
 

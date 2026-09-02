@@ -258,3 +258,79 @@ def rollout_without_masks(
         length=length,
         score=score,
     )
+
+
+def rollout_scan_neutral(
+    env: MorpionEnv,
+    key: jax.Array,
+    state: State,
+    weights: jax.Array,
+    max_moves: int,
+) -> Trajectory:
+    """`rollout_without_masks` as a fixed-step scan with neutralised updates.
+
+    Bit-identical to `rollout_without_masks`; only the loop structure differs.
+
+    Why it exists. Under `vmap`, `lax.while_loop`'s batching rule masks every
+    carry output through a per-lane select, which keeps each scatter's
+    pre-update value live and forces XLA to copy the operand every step. On
+    an MI300X (gfx942) under JAX 0.6.0 that cost 14.3% of kernel time in
+    device-to-device copies plus 6.6% in the selects themselves; the split is
+    stack-specific but the mechanism is not. The select is generated from the
+    predicate being batched, so it cannot be removed while the loop is a
+    `while_loop` — hence a `scan`, whose gating we write ourselves as
+    neutralised scatter updates (`env.step(..., active=)`).
+
+    The trade is that a fixed-step scan always runs `max_moves` steps, where
+    the while_loop stopped at the batch maximum. At the record config that is
+    180 against 169, about +6.5% of body executions.
+
+    **`max_moves` is a performance parameter here, not just a buffer size.**
+    Under `rollout_without_masks` it was a pure safety cap and setting it
+    generously cost nothing, because the loop exited at the batch max. Here the
+    step count *is* `max_moves`, so cost is linear in it: 400 for 169-move games
+    costs 2.2x. Size it to the games. It can never truncate, though — the
+    while_loop capped length at `max_moves` too, which is why the two are
+    bit-identical.
+
+    Consequently the speedup depends on the game-length distribution, which is
+    a property of the policy: it is the ratio of the batch-maximum length to
+    `max_moves`, scaled by the per-step saving. A sharpened policy plays longer
+    games and gains more; a configuration whose games stay short relative to
+    `max_moves` can regress. Benchmarking this against a zero policy measures
+    the regime where the effect is smallest.
+
+    PRNG discipline: the key is split on **every** step and the action sampled
+    unconditionally, exactly as the while_loop does. An inactive lane's extra
+    draws are invisible because its state is frozen.
+    """
+    actions_buf = jnp.full((max_moves,), -1, dtype=LINE_ID_DTYPE)
+    Carry = Tuple[State, jax.Array, jax.Array, jax.Array]
+
+    def step_fn(carry: Carry, _) -> Tuple[Carry, None]:
+        s, k, step, acts = carry
+        active = jnp.logical_not(s.done)
+
+        k, action_key = jax.random.split(k)
+        action = weighted_sample_action(weights, s, action_key)
+
+        # Same read-back trick as env.step's set-scatter: writing the value
+        # already at the slot is a no-op, so no full-width select is needed.
+        acts = acts.at[step].set(
+            jnp.where(active, action.astype(LINE_ID_DTYPE), acts[step]))
+
+        next_state, _, _ = env.step(s, action, active=active)
+        return (next_state, k, step + active.astype(step.dtype), acts), None
+
+    step_init = jnp.array(0, dtype=jnp.int32)
+    init_carry: Carry = (state, key, step_init, actions_buf)
+    (_, _, length, actions), _ = jax.lax.scan(
+        step_fn, init_carry, None, length=max_moves
+    )
+
+    return Trajectory(
+        actions=actions,
+        move_masks=jnp.zeros((1, 1), dtype=jnp.bool_),
+        length=length,
+        score=length.astype(jnp.float32),
+    )
