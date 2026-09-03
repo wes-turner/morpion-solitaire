@@ -1,9 +1,25 @@
+# Python bytecode
+__pycache__/
 *.pyc
-*.sw?
+
+# Packaging and install artifacts
+build/
+dist/
+*.egg-info/
+
+# Tool caches
+.pytest_cache/
+.mypy_cache/
+.pytype/
+
+# Profiler output
 *.prof
 *.cprof
 *.lprof
-.mypy_cache
-.pytype
-.vscode
+
+# Editors
+.vscode/
+*.sw?
+
+# Generated rollout baselines
 e2e_tests/baselines
