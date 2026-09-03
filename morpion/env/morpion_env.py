@@ -4,7 +4,6 @@ from typing import Optional, Tuple
 
 import jax
 import jax.numpy as jnp
-# TODO: be consistent in array type annotations
 from numpy.typing import NDArray
 
 from morpion import lines

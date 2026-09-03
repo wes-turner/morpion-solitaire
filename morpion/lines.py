@@ -122,11 +122,14 @@ def update_occupancy(occupancy: jax.Array, point_id: jax.Array,
     """Increments occupancy counts for every line containing the provided point.
 
     `active=False` neutralises the update: 0 is the identity of the scatter's
-    combining add, so the scatter still writes but the counts do not move. This
-    is the same idiom already used for padding slots below (`mask` is False
-    there), extended to whole lanes. It lets a caller drop the full-width
-    `select(done, old, new)` that would otherwise keep `occupancy` live across
-    the scatter and force XLA to copy the operand.
+    combining add, so the scatter still writes but the counts do not move.
+    Gating a whole lane is therefore the same operation as gating a padding
+    slot — both clear a `mask` entry — and folds into the same mask below.
+
+    Neutralising in the mask is what lets a caller drop the full-width
+    `select(done, old, new)` around the call. That select would keep the
+    pre-update `occupancy` live across the scatter, forcing XLA to copy the
+    operand instead of updating it in place.
     """
     lines = cache.lines_of_point[point_id]
     mask = lines >= 0

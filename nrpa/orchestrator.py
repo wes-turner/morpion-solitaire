@@ -319,8 +319,8 @@ def run_levels(
         fuse_depth if fuse_depth is not None else len(level_specs) - 1
     )
 
-    # When fuse_depth == len(level_specs) - 1, use the original code path
-    # (bit-for-bit identical). Otherwise, use the recursive path.
+    # Fusing every inner level takes the single-kernel path below; anything
+    # shallower needs Python loops between the fuse boundary and the root.
     use_recursive_path = effective_fuse_depth < len(level_specs) - 1
 
     if gpu_ids is not None and not use_recursive_path:
@@ -413,7 +413,7 @@ def run_levels(
         total_rollouts = rollouts_per_outer_iter * outer_iters
 
     else:
-        # --- Original path: all inner levels fused into JIT ---
+        # --- Fused path: all inner levels compiled into one JIT kernel ---
         sub_specs = level_specs[:-1]
 
         # Build, compile, and optionally auto-chunk if over GPU memory budget
@@ -571,7 +571,7 @@ def run_levels(
                     policy, sub_key
                 )
         else:
-            # --- Original path ---
+            # --- Fused path: one JIT call covers every level below the root ---
             if outer_width > 1:
                 sub_keys = jax.random.split(sub_key, outer_width)
                 all_actions, all_lengths, all_scores, _ = jit_inner(

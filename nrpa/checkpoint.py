@@ -1,11 +1,14 @@
 """Checkpoint persistence for NRPA runs.
 
 Supports two formats:
-  - v1: Flat format written by the original orchestrator. Read-only compat.
-  - v2: Stack-based format for the recursive orchestrator. Full read/write.
+  - v1: One level's state as a flat dict. Read-only; loaded as a one-entry
+    stack so older checkpoints still resume.
+  - v2: A stack of LevelState entries, one per recursion level. Read/write.
 
-Both formats use JSON for portability and debuggability. Writes are atomic
-(tmp + rename) to avoid corruption on FUSE-mounted filesystems.
+Both formats use JSON for portability and debuggability. Writes go to a
+temporary file and are renamed into place, so a checkpoint on disk is always a
+complete one: a run killed mid-write leaves the previous checkpoint intact
+rather than a truncated file that fails to parse on resume.
 """
 
 from __future__ import annotations
@@ -77,10 +80,14 @@ def checkpoint_path_from_log(log_file: str) -> str:
 
 
 def mark_completed(path: str) -> None:
-    """Write a completed sentinel checkpoint.
+    """Overwrite the checkpoint with a sentinel marking the run finished.
 
-    Overwrites instead of deleting because Google Drive FUSE resurrects
-    deleted files from server-side cache.
+    Completion is recorded, not signalled by absence. Deleting the file would
+    make a finished run indistinguishable from one that never checkpointed, so
+    the next invocation would restart the search from zero; and deletion is not
+    reliably durable — a networked filesystem can serve the removed file again
+    from a server-side cache, which would instead resume a run that is already
+    over. A sentinel is unambiguous under both.
     """
     tmp_path = path + ".tmp"
     with open(tmp_path, "w") as f:
@@ -219,8 +226,8 @@ def _validate_config(ckpt_config: dict, config: dict) -> None:
 def _load_v1(data: dict, config: dict) -> CheckpointV2:
     """Load a v1 (flat format) checkpoint as a single-entry stack.
 
-    v1 checkpoints store a single level's state in a flat dict. We wrap it
-    in a LevelState and return a CheckpointV2 with a one-element stack.
+    A v1 file holds one level's state at the top level of the JSON object;
+    it becomes a CheckpointV2 whose stack has that one LevelState.
     """
     ckpt_config = data.get("config", {})
     _validate_config(ckpt_config, config)

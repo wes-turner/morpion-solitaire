@@ -66,8 +66,8 @@ class State:
     # points is flattened board_size * board_size, where:
     # 0 = empty, 255 = starting point, N = point occupied on move N
     points: jax.Array
-    # `segments` (num_points * 4 presence flags) is not carried here. The same
-    # data is derivable on demand from an action sequence via
+    # Drawn segments are not part of the state: nothing in the rules needs
+    # them, and rendering derives them from an action sequence via
     # lines.compute_dense_segments().
     occupancy: jax.Array  # Canonical LineId occupancy counts.
     blocked: jax.Array  # Lines blocked by completed lines sharing segments.

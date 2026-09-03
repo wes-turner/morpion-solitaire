@@ -1,8 +1,8 @@
-"""Serial NRPA implementation preserved as a test oracle.
+"""Serial NRPA implementation used as a test oracle.
 
-This is the original Python-recursive NRPA (Algorithm 3 from Rosin 2011),
-kept here for e2e test comparisons against the JIT state machine.
-Not used in production.
+A direct Python-recursive transcription of Algorithm 3 from Rosin 2011, for
+e2e comparison against the JIT state machine in `nrpa/`. Nothing outside
+`e2e_tests/` imports it, and the solver never calls it.
 """
 
 import dataclasses

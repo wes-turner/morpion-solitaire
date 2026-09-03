@@ -330,7 +330,8 @@ def _build_level(env, level_specs, alpha, max_moves):
             return best_actions, best_length, best_score, pol
 
     else:
-        # "best" adapt mode: unchanged, no peel-off needed
+        # "best" adapt mode: no peel-off needed — the sentinel best is never
+        # read as a gradient source, only compared against.
         def search_fn(policy, key):
             init_best_actions = jnp.full(max_moves, -1, dtype=LINE_ID_DTYPE)
             init_best_length = jnp.int32(0)

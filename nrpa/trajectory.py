@@ -101,13 +101,6 @@ def rollout_with_trajectory(
     )
 
 
-# Decision: scan-only fused rollout.
-#
-# Both fused modes (scan and while) beat the unfused baseline by 34-56%.
-# scan (lax.scan) is constant-time regardless of game length (~14ms);
-# while (lax.while_loop) scales with max(batch_lengths) (7-17ms).
-# Crossover is at ~60-72% of max_moves. At production game lengths
-# (typically >60% of max_moves), scan wins. We keep scan only.
 def rollout_with_gradient(
     env: MorpionEnv,
     key: jax.Array,
@@ -119,9 +112,10 @@ def rollout_with_gradient(
 ) -> Tuple[jax.Array, jax.Array, jax.Array, jax.Array]:
     """Play one game with lax.scan, computing gradient inline.
 
-    Computes the gamma-interpolated gradient during the rollout, eliminating
-    the separate gradient replay pass. Uses lax.scan over arange(max_moves)
-    with a done flag for fixed iteration count.
+    Computes the gamma-interpolated gradient during the rollout, so callers
+    need no separate gradient replay pass. Uses lax.scan over
+    arange(max_moves) with a done flag, so the step count is fixed at
+    max_moves and independent of how long the game actually runs.
 
     Args:
         env: Morpion environment instance.
@@ -272,33 +266,25 @@ def rollout_scan_neutral(
     Bit-identical to `rollout_without_masks`; only the loop structure differs.
 
     Why it exists. Under `vmap`, `lax.while_loop`'s batching rule masks every
-    carry output through a per-lane select, which keeps each scatter's
-    pre-update value live and forces XLA to copy the operand every step. On
-    an MI300X (gfx942) under JAX 0.6.0 that cost 14.3% of kernel time in
-    device-to-device copies plus 6.6% in the selects themselves; the split is
-    stack-specific but the mechanism is not. The select is generated from the
-    predicate being batched, so it cannot be removed while the loop is a
-    `while_loop` — hence a `scan`, whose gating we write ourselves as
-    neutralised scatter updates (`env.step(..., active=)`).
-
-    The trade is that a fixed-step scan always runs `max_moves` steps, where
-    the while_loop stopped at the batch maximum. At the record config that is
-    180 against 169, about +6.5% of body executions.
+    carry output through a per-lane select. That keeps each scatter's
+    pre-update value live and forces XLA to copy the operand every step. The
+    select is generated from the predicate being batched, so it cannot be
+    removed while the loop is a `while_loop` — hence a `scan`, whose gating is
+    written here instead as neutralised scatter updates
+    (`env.step(..., active=)`).
 
     **`max_moves` is a performance parameter here, not just a buffer size.**
-    Under `rollout_without_masks` it was a pure safety cap and setting it
-    generously cost nothing, because the loop exited at the batch max. Here the
-    step count *is* `max_moves`, so cost is linear in it: 400 for 169-move games
-    costs 2.2x. Size it to the games. It can never truncate, though — the
-    while_loop capped length at `max_moves` too, which is why the two are
-    bit-identical.
+    A fixed-step scan always runs `max_moves` steps, where the while_loop
+    stopped at the longest game in the batch. Cost is therefore linear in
+    `max_moves`: doubling it doubles the work regardless of how long the games
+    run. Size it to the games. It can never truncate, though — the while_loop
+    capped length at `max_moves` too, which is why the two are bit-identical.
 
-    Consequently the speedup depends on the game-length distribution, which is
-    a property of the policy: it is the ratio of the batch-maximum length to
-    `max_moves`, scaled by the per-step saving. A sharpened policy plays longer
-    games and gains more; a configuration whose games stay short relative to
-    `max_moves` can regress. Benchmarking this against a zero policy measures
-    the regime where the effect is smallest.
+    Whether this is faster than the while_loop depends on the game-length
+    distribution, which is a property of the policy: the gain is the ratio of
+    the batch-maximum length to `max_moves`, scaled by the per-step saving. A
+    sharpened policy plays longer games and gains more; a configuration whose
+    games stay short relative to `max_moves` can regress.
 
     PRNG discipline: the key is split on **every** step and the action sampled
     unconditionally, exactly as the while_loop does. An inactive lane's extra

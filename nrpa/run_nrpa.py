@@ -193,7 +193,7 @@ def main():
         help="Fuse the bottom N levels into one JIT kernel. "
              "Levels above the fuse boundary become Python loops with "
              "sequential sub-searches and checkpointing. "
-             "Default: all inner levels (today's behavior).",
+             "Default: all inner levels.",
     )
     parser.add_argument(
         "--gpus", type=str, default=None,

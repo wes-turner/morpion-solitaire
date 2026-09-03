@@ -173,13 +173,13 @@ def test_compute_dense_segments_matches_known_game():
             assert bool(dense[sy, sx, sdir]), f"Missing canonical segment for line {action_line_id}"
 
 
-def test_step_without_segments_preserves_game_logic():
-    """Removing segments does not change points, occupancy, blocked, or move_mask.
+def test_random_games_terminate_without_a_segments_field():
+    """Games play to a stuck position using only points/occupancy/blocked/move_mask.
 
-    Validates by running multiple random rollouts and checking:
+    Runs random rollouts and checks:
     1. All games terminate normally (done=True)
     2. Game lengths are in the expected range (~20-80 for board_size=10)
-    3. State no longer carries a segments field
+    3. State carries no segments field, so none of the above consulted one
     """
     import jax
     from morpion.action_utils import sample_random_action

@@ -80,8 +80,6 @@ def adapt_replay(
     Returns:
         Updated (num_lines,) float32 weight vector.
     """
-    from morpion.types import State
-
     init_state = env.reset()
 
     def step_fn(carry, i):
