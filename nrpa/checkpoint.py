@@ -185,14 +185,14 @@ def save_checkpoint_v2(
             "level": ls.level,
             "iteration": ls.iteration,
             "sub_search": ls.sub_search,
-            # Full precision, deliberately. float() widens float32 to float64
+            # Full precision, deliberately. tolist() widens float32 to float64
             # exactly and JSON round-trips float64 exactly, so the reloaded
             # policy is bit-identical and a resumed run follows the same
             # trajectory as an uninterrupted one. Abbreviating these weights
             # perturbs the Gibbs logits they become, and a perturbation only
             # has to flip one sampled move to send the resumed run down an
             # unrelated trajectory.
-            "policy": [float(x) for x in ls.policy],
+            "policy": ls.policy.tolist(),
             # null, not -inf, for a level that has not scored yet. Every save
             # taken inside the first root iteration carries such a frame, and
             # Python would write it as the bare token -Infinity, which every
@@ -201,8 +201,8 @@ def save_checkpoint_v2(
             "best_score": (float(ls.best_score)
                            if math.isfinite(ls.best_score) else None),
             "best_length": length,
-            "best_actions": [int(ls.best_actions[j]) for j in range(length)],
-            "key": [int(x) for x in jnp.ravel(ls.key)],
+            "best_actions": ls.best_actions[:length].tolist(),
+            "key": jnp.ravel(ls.key).tolist(),
         }
         stack_data.append(entry)
 
