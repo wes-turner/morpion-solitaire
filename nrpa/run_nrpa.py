@@ -24,17 +24,12 @@ def _parse_levels(value: str) -> list[LevelSpec]:
 
     Specs are leaf-to-root order, comma-separated.  Every left-prefix is
     a complete search tree — each comma appends a new root wrapping
-    everything to its left:
-
-        "20x100:advantage,20x10,5" builds:
-
-          search root:  5 greedy iterations
-            └─ mid:     20 iters × 10 sub-searches
-                └─ rollout parent:  20 iters × 100 vmapped rollouts (advantage)
-                    └─ rollouts (leaf)
+    everything to its left, so:
 
         level_specs[0]  = rollout leaf (leftmost)
         level_specs[-1] = search root  (rightmost)
+
+    The README works an example through the resulting tree.
 
     Raises:
         argparse.ArgumentTypeError: On invalid format.
