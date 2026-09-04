@@ -184,3 +184,39 @@ class TestCheckpointPath:
 
     def test_derives_from_other(self):
         assert checkpoint_path_from_log("run.log") == "run.log.ckpt.json"
+
+
+class TestPolicyPrecision:
+
+    def test_policy_survives_the_round_trip_bit_for_bit(self, tmp_path):
+        """Every float32 weight reloads exactly as it was written.
+
+        A policy is a vector of Gibbs logits. Any loss here perturbs the
+        sampling distribution, and one flipped move is enough to send a
+        resumed run down a different trajectory than the one it interrupted.
+        Values are chosen adversarially: mantissas that no short decimal
+        representation captures, plus the exponent extremes.
+        """
+        small, large = jax.random.split(jax.random.PRNGKey(0))
+        weights = jnp.concatenate([
+            jax.random.normal(small, (2000,), dtype=jnp.float32) * 0.1,
+            jax.random.normal(large, (2000,), dtype=jnp.float32) * 50.0,
+            jnp.array([0.0, -0.0, 1e-45, -1e-45, 3.4e38, -3.4e38],
+                      dtype=jnp.float32),
+        ])
+        path = str(tmp_path / "precision.ckpt.json")
+        config = {"num_levels": 1, "seed": 1, "max_moves": 180}
+        save_checkpoint_v2(
+            path,
+            [LevelState(level=1, iteration=0, sub_search=0, policy=weights,
+                        best_score=0.0, best_length=0,
+                        best_actions=jnp.full(180, -1, dtype=jnp.int16),
+                        key=jax.random.PRNGKey(0))],
+            config, elapsed_s=1.0,
+        )
+        reloaded = load_checkpoint(path, config).stack[0].policy
+        # Compared as bits, not as floats: `!=` reads -0.0 and 0.0 as equal,
+        # which would wave through a sign flip on the zeros this test
+        # deliberately includes.
+        mismatched = int(jnp.sum(reloaded.view(jnp.int32) != weights.view(jnp.int32)))
+        assert mismatched == 0, f"{mismatched}/{weights.size} weights changed"

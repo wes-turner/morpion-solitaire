@@ -104,7 +104,15 @@ Time: 7.3s (1,377 rollouts/s)
 
 The search is deterministic given a seed, so that score is reproducible rather than typical.
 
-Other flags: `--fuse N` sets how many bottom levels are JIT-compiled into a single kernel, `--gpus` distributes that kernel with `pmap`, `--log-file` writes one JSONL record per root iteration, and `--checkpoint-every` sets a wall-clock checkpoint interval. `--help` lists them all.
+Other flags: `--fuse N` sets how many bottom levels are JIT-compiled into a single kernel, `--gpus` distributes that kernel with `pmap`, and `--log-file` writes one JSONL record per root iteration. `--help` lists them all.
+
+### Checkpointing and resume
+
+Setting `--log-file` also enables checkpointing, to a sibling `.ckpt.json`; `--no-checkpoint` turns it off. Re-running the same command resumes. The checkpoint records the config, JAX version and device kind, and refuses to load if any it recorded disagrees with the current run — a checkpoint written before a field existed is accepted, since there is nothing to compare. A finished run leaves a `{"completed": true}` sentinel, so re-running it is a no-op rather than a restart.
+
+A checkpoint is written at every iteration of every level that runs as a Python loop. Without `--fuse` that means the root only, which is as coarse as the root's iteration count: a search whose root is `20x100` checkpoints twenty times however long it runs. `--fuse` turns the levels above the boundary into Python loops as well, and each of them multiplies the checkpoint rate by its own iteration count — so `'18x100,18x75,18x10,18x8,18' --fuse 3` saves 19 times per root iteration instead of once.
+
+Resume is exact: it restores each level's policy, PRNG key and best sequence, and continues the same search rather than an equivalent one. One case is not resumable that way — a level that dispatches width `P > 1` *sequentially* (any Python level except the fuse boundary, which dispatches batched) stops partway through a position the checkpoint does not record. Such a run falls back to root-only checkpoints and says so on stdout.
 
 ### Correctness reference
 

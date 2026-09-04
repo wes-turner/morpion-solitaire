@@ -378,9 +378,10 @@ class TestEarlyKill:
 
         final = lines[-1]
         assert final["final"] is True
-        # With only 2 iters: iter 0 sets warmup, iter 1 does the check but
-        # there are 0 remaining iters so estimated_total == elapsed, which
-        # won't exceed timeout * 1.1. So early_killed should be False.
+        # With only 2 iters, iteration 1 is the last, so `remaining` is 0 and
+        # the estimate reduces to `elapsed`. The run still finishes either
+        # way: the check happens after the final iteration has already run,
+        # so breaking out of the loop costs nothing.
         non_final = [e for e in lines if not e.get("final")]
         assert len(non_final) == 2  # both iters ran
 

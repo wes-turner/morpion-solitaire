@@ -19,10 +19,10 @@ from nrpa.adapt import (
     softmax_policy_gradient,
 )
 from nrpa.checkpoint import (
+    Checkpointer,
     checkpoint_path_from_log,
     load_checkpoint,
     mark_completed,
-    save_checkpoint_v2,
     LevelState,
 )
 from nrpa.search import LevelSpec, build_search, largest_divisor
@@ -160,15 +160,20 @@ def run_level(
     env,
     alpha: float,
     max_moves: int,
-    num_lines: int,
     policy: jax.Array,
     key: jax.Array,
+    level: int,
+    ckpt: Checkpointer | None = None,
+    resume: LevelState | None = None,
 ) -> tuple[jax.Array, jax.Array, jax.Array, jax.Array]:
     """Run one Python-loop level of NRPA search.
 
     Handles an intermediate level between the fuse boundary and the root.
     Runs spec.iters iterations, each dispatching spec.width sub-searches,
     tracks the best trajectory, and adapts the policy.
+
+    Every iteration boundary here is a checkpoint, recurring spec.iters times
+    within each of the root's own.
 
     Args:
         spec: LevelSpec for this level.
@@ -180,9 +185,14 @@ def run_level(
         env: Morpion environment.
         alpha: Global adaptation rate.
         max_moves: Trajectory buffer size.
-        num_lines: Number of lines in the environment.
         policy: Initial policy weight vector (num_lines,).
         key: JAX PRNG key.
+        level: This level's NRPA level number, counting up toward the root.
+            Names the level's frame in the checkpoint stack.
+        ckpt: Stack to report position to, or None to not checkpoint here.
+        resume: Frame to restart from. Its policy, key and best supersede the
+            `policy` and `key` arguments, which describe the start of the
+            iteration this level was partway through when it stopped.
 
     Returns:
         (best_actions, best_length, best_score, evolved_policy)
@@ -199,8 +209,31 @@ def run_level(
     best_actions = jnp.full(max_moves, -1, dtype=jnp.int16)
     best_length = jnp.int32(0)
     best_score = jnp.float32(-jnp.inf)
+    start_iter = 0
 
-    for _i in range(iters):
+    if resume is not None:
+        start_iter = resume.iteration
+        policy = resume.policy
+        key = resume.key
+        best_actions = resume.best_actions
+        best_length = jnp.int32(resume.best_length)
+        best_score = jnp.float32(resume.best_score)
+
+    def _frame(iteration):
+        return LevelState(
+            level=level, iteration=iteration, sub_search=0,
+            policy=policy, best_score=float(best_score),
+            best_length=int(best_length), best_actions=best_actions, key=key,
+        )
+
+    for _i in range(start_iter, iters):
+        if ckpt is not None:
+            # Publish before the work. A save taken deeper in the tree then
+            # resumes into this iteration rather than past it, and the key is
+            # published before it is split, which is what makes the replay
+            # reproduce the original stream.
+            ckpt.enter_iteration(_frame(_i))
+
         key, sub_key = jax.random.split(key)
 
         if batched and width > 1:
@@ -252,6 +285,10 @@ def run_level(
             )
             policy = policy + best_grad
 
+        if ckpt is not None:
+            ckpt.enter_iteration(_frame(_i + 1))
+            ckpt.save()
+
     return best_actions, best_length, best_score, policy
 
 
@@ -270,7 +307,6 @@ def run_levels(
     checkpoint: bool = True,
     fuse_depth: int | None = None,
     gpu_ids: list[int] | None = None,
-    checkpoint_interval_s: float | None = None,
 ) -> Trajectory:
     """Run NRPA search with the given level specs.
 
@@ -294,7 +330,14 @@ def run_levels(
         timeout_s: If set, early-kill the search when extrapolated total
             time exceeds timeout_s * 1.1. Iteration 0 is excluded from
             the steady-state time estimate (JIT warmup).
-        checkpoint: Enable checkpoint save/restore.
+        checkpoint: Enable checkpoint save/restore. A checkpoint is written
+            at every iteration of every level that runs as a Python loop,
+            and resume restores each such level's policy, key and best, so
+            the search continues rather than restarting the iteration it was
+            in. Without fuse_depth that is the root alone, which bounds
+            granularity at one root iteration; fusing fewer levels turns
+            more of them into Python loops and multiplies the save rate by
+            each one's iteration count.
         fuse_depth: Number of bottom levels to JIT-compile together.
             None or len(level_specs)-1: fuse all inner levels (default).
             Smaller values add Python loops above the fuse boundary.
@@ -303,8 +346,6 @@ def run_levels(
             specified devices instead of jax.vmap. The boundary level's
             width (P) must be divisible by len(gpu_ids). Only applies
             when using the recursive path (fuse_depth < num_levels - 1).
-        checkpoint_interval_s: Seconds between checkpoint saves (not
-            wired yet; currently checkpoints after every iteration).
 
     Returns:
         Trajectory with the best result found.
@@ -313,6 +354,14 @@ def run_levels(
         env = morpion.make(board_size=board_size, render_mode=RenderMode.DISABLED)
 
     num_lines = env.cache.num_lines
+    root_level = len(level_specs)
+
+    # Filled in once the checkpoint has been loaded, below. The level chain is
+    # built before that point and closes over these names rather than values.
+    checkpointer: Checkpointer | None = None
+    inner_checkpointer: Checkpointer | None = None
+    pending_resume: dict[int, LevelState] = {}
+    unresumable_widths: list[str] = []
 
     # Resolve fuse_depth default
     effective_fuse_depth = (
@@ -381,8 +430,26 @@ def run_levels(
         current_fn = batched_inner
         current_batched = boundary_spec.width > 1
 
-        def make_level_fn(fn, is_batched, spec):
+        # A level that dispatches its width sequentially occupies a position
+        # that (level, iteration) cannot express, so a save taken beneath it
+        # would resume the wrong sub-search. Only the fuse boundary escapes
+        # this, because it dispatches its width in one batched call. Such a
+        # config still runs; it falls back to root-only checkpointing, which
+        # is announced rather than silent.
+        if root_spec.width > 1:
+            unresumable_widths.append(
+                f"root (level {root_level}, P={root_spec.width})"
+            )
+        for k, loop_spec in enumerate(loop_specs[1:], start=1):
+            if loop_spec.width > 1:
+                unresumable_widths.append(
+                    f"level {effective_fuse_depth + k + 1} (P={loop_spec.width})"
+                )
+
+        def make_level_fn(fn, is_batched, spec, level_no):
             def level_fn(policy, key):
+                # A resume frame belongs to the first call at this level and
+                # to no later one: later calls are fresh sub-searches.
                 return run_level(
                     spec=spec,
                     sub_search_fn=fn,
@@ -390,14 +457,19 @@ def run_levels(
                     env=env,
                     alpha=alpha,
                     max_moves=max_moves,
-                    num_lines=num_lines,
                     policy=policy,
                     key=key,
+                    level=level_no,
+                    ckpt=inner_checkpointer,
+                    resume=pending_resume.pop(level_no, None),
                 )
             return level_fn
 
-        for loop_spec in loop_specs:
-            current_fn = make_level_fn(current_fn, current_batched, loop_spec)
+        for k, loop_spec in enumerate(loop_specs):
+            current_fn = make_level_fn(
+                current_fn, current_batched, loop_spec,
+                effective_fuse_depth + k + 1,
+            )
             current_batched = False
 
         # sub_search_fn for the root level
@@ -481,6 +553,13 @@ def run_levels(
         "seed": seed,
         "board_size": board_size,
         "max_moves": max_moves,
+        # Recorded so a resume onto a different stack fails loudly. The saved
+        # state restores exactly; the kernels reading it do not necessarily
+        # behave the same way across a JAX upgrade or a different card.
+        "jax_version": jax.__version__,
+        # str() because this lands in JSON, and the config is only ever
+        # compared for equality.
+        "device_kind": str(jax.local_devices()[0].device_kind),
     }
     if not use_recursive_path:
         if auto_chunked and auto_chunk_info is not None:
@@ -495,6 +574,8 @@ def run_levels(
     if ckpt_path is not None:
         ckpt = load_checkpoint(ckpt_path, config)
         if ckpt is not None:
+            # stack[0] is the root whatever level number it recorded: older
+            # checkpoints hold the root alone and number it 1.
             ls = ckpt.stack[0]
             start_iter = ls.iteration
             policy = ls.policy
@@ -512,6 +593,9 @@ def run_levels(
             best_actions = ls.best_actions
             elapsed_s_before_checkpoint = ckpt.elapsed_s
             restored_iter_0_elapsed = ckpt.iter_0_elapsed
+            # Deeper frames put each level below the root back where it
+            # stopped partway through root iteration `start_iter`.
+            pending_resume.update({f.level: f for f in ckpt.stack[1:]})
 
     # Open log file if requested (append if resuming)
     log_fh = None
@@ -520,6 +604,20 @@ def run_levels(
 
     start_time = time.time() - elapsed_s_before_checkpoint
     iter_start_time = start_time
+
+    if ckpt_path is not None:
+        checkpointer = Checkpointer(ckpt_path, config, start_time)
+        checkpointer.iter_0_elapsed = restored_iter_0_elapsed
+        if unresumable_widths:
+            print(
+                "[checkpoint] saving at root iterations only: "
+                + ", ".join(unresumable_widths)
+                + " dispatch width sequentially, which cannot be resumed "
+                  "mid-iteration. Use P=1 there, or move the width below the "
+                  "fuse boundary, for finer checkpoints."
+            )
+        else:
+            inner_checkpointer = checkpointer
 
     if verbose:
         display = levels_list_to_display(config["levels"])
@@ -536,8 +634,21 @@ def run_levels(
     early_killed = False
     estimated_total = None
 
+    def _root_frame(iteration: int) -> LevelState:
+        return LevelState(
+            level=root_level, iteration=iteration, sub_search=0,
+            policy=policy, best_score=float(best_score),
+            best_length=int(best_length), best_actions=best_actions, key=key,
+        )
+
     for i in range(start_iter, outer_iters):
         iter_start_time = time.time()
+
+        if checkpointer is not None:
+            # Publish before the work, and pre-split, for the same reasons as
+            # in run_level(): a save from a level below lands inside iteration
+            # i, and replaying it reproduces the original key stream.
+            checkpointer.enter_iteration(_root_frame(i))
 
         key, sub_key = jax.random.split(key)
 
@@ -674,7 +785,14 @@ def run_levels(
         iter_rate = rollouts_per_outer_iter / max(iter_elapsed, 1e-9)
 
         if i == 0:
-            iter_0_elapsed = iter_elapsed
+            # `elapsed`, not `iter_elapsed`: a run resumed from a checkpoint
+            # taken inside iteration 0 only measures the part of it that ran
+            # after the resume, while `start_time` is backdated by the part
+            # that ran before. The early-kill estimator subtracts this from
+            # `elapsed` to isolate steady-state iterations, so the two have to
+            # be on the same clock or the first estimate absorbs the whole
+            # pre-crash duration and kills the run.
+            iter_0_elapsed = elapsed
 
         if verbose and (i + 1) % progress_every == 0:
             print(
@@ -703,23 +821,13 @@ def run_levels(
             log_fh.write(json.dumps(entry) + "\n")
             log_fh.flush()
 
-        # Save checkpoint after each iteration
-        if ckpt_path is not None:
-            stack = [LevelState(
-                level=1,
-                iteration=i + 1,
-                sub_search=0,
-                policy=policy,
-                best_score=float(best_score),
-                best_length=int(best_length),
-                best_actions=best_actions,
-                key=key,
-            )]
-            save_checkpoint_v2(
-                ckpt_path, stack, config,
-                elapsed_s=elapsed,
-                iter_0_elapsed=iter_0_elapsed,
-            )
+        # Save after each root iteration. The subtree below has finished too,
+        # so enter_iteration drops its frames and a resume starts cleanly at
+        # i + 1 rather than at the tail of work already done.
+        if checkpointer is not None:
+            checkpointer.iter_0_elapsed = iter_0_elapsed
+            checkpointer.enter_iteration(_root_frame(i + 1))
+            checkpointer.save(elapsed)
 
         # Early-kill check: extrapolate total time from steady-state iterations
         if timeout_s is not None and i >= 1 and iter_0_elapsed is not None:

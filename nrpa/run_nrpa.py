@@ -143,19 +143,6 @@ def _parse_modifier(modifier, adapt_mode, gamma, beta, alpha, part):
     return adapt_mode, gamma, beta, alpha
 
 
-def _parse_duration(s: str) -> float:
-    """Parse a duration string like '20m', '1h', '30s' to seconds."""
-    s = s.strip().lower()
-    if s.endswith("h"):
-        return float(s[:-1]) * 3600
-    elif s.endswith("m"):
-        return float(s[:-1]) * 60
-    elif s.endswith("s"):
-        return float(s[:-1])
-    else:
-        return float(s)
-
-
 def main():
     parser = argparse.ArgumentParser(
         description="Run NRPA (Nested Rollout Policy Adaptation) search for Morpion Solitaire."
@@ -200,11 +187,6 @@ def main():
         help="Comma-separated GPU IDs for pmap distribution. "
              "Requires --fuse. E.g. '0,1,2,3,4,5,6,7'.",
     )
-    parser.add_argument(
-        "--checkpoint-every", type=str, default=None,
-        help="Wall-clock checkpoint interval. E.g. '20m', '1h', '30s'. "
-             "Default: checkpoint every root iteration.",
-    )
 
     args = parser.parse_args()
 
@@ -232,11 +214,6 @@ def main():
         if len(gpu_ids) < 2:
             parser.error("--gpus requires at least 2 GPU IDs")
 
-    # Parse --checkpoint-every
-    checkpoint_interval_s = None
-    if args.checkpoint_every is not None:
-        checkpoint_interval_s = _parse_duration(args.checkpoint_every)
-
     start = time.time()
     traj = run_levels(
         level_specs=level_specs,
@@ -251,7 +228,6 @@ def main():
         checkpoint=not args.no_checkpoint,
         fuse_depth=fuse_depth,
         gpu_ids=gpu_ids,
-        checkpoint_interval_s=checkpoint_interval_s,
     )
     elapsed = time.time() - start
 
